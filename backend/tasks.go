@@ -16,6 +16,7 @@ func GetTasks(c *gin.Context) {
 	priority := c.Query("priority")
 	sortBy := c.Query("sort_by")
 	assignedTo := c.Query("assigned_to")
+	tagID := c.Query("tag_id")
 
 	var tasks []Task
 	query := db.Model(&Task{})
@@ -30,6 +31,9 @@ func GetTasks(c *gin.Context) {
 		assignedToID, _ := strconv.Atoi(assignedTo)
 		query = query.Where("assigned_to = ?", assignedToID)
 	}
+	if tagID != "" {
+		query = query.Joins("JOIN task_tags ON tasks.id = task_tags.task_id").Where("task_tags.tag_id = ?", tagID)
+	}
 
 	if userRole != "admin" {
 		query = query.Where("created_by = ? OR assigned_to = ?", userID, userID)
@@ -43,7 +47,7 @@ func GetTasks(c *gin.Context) {
 		query = query.Order("created_at DESC")
 	}
 
-	if err := query.Find(&tasks).Error; err != nil {
+	if err := query.Preload("Tags").Find(&tasks).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch tasks"})
 		return
 	}
@@ -55,7 +59,7 @@ func GetTask(c *gin.Context) {
 	taskID := c.Param("id")
 
 	var task Task
-	if err := db.First(&task, taskID).Error; err != nil {
+	if err := db.Preload("Tags").First(&task, taskID).Error; err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Task not found"})
 		return
 	}
@@ -72,6 +76,7 @@ func CreateTask(c *gin.Context) {
 		Priority    string    `json:"priority"`
 		AssignedTo  uint      `json:"assigned_to"`
 		DueDate     time.Time `json:"due_date"`
+		TagIDs      []uint    `json:"tag_ids"`
 	}
 
 	if err := c.ShouldBindJSON(&input); err != nil {
@@ -99,6 +104,17 @@ func CreateTask(c *gin.Context) {
 		return
 	}
 
+	if len(input.TagIDs) > 0 {
+		var tags []Tag
+		db.Find(&tags, input.TagIDs)
+		db.Model(&task).Association("Tags").Append(tags)
+	}
+
+	if err := db.Preload("Tags").First(&task, task.ID).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to load task"})
+		return
+	}
+
 	c.JSON(http.StatusCreated, task)
 }
 
@@ -108,7 +124,7 @@ func UpdateTask(c *gin.Context) {
 	taskID := c.Param("id")
 
 	var task Task
-	if err := db.First(&task, taskID).Error; err != nil {
+	if err := db.Preload("Tags").First(&task, taskID).Error; err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Task not found"})
 		return
 	}
@@ -130,6 +146,7 @@ func UpdateTask(c *gin.Context) {
 		Priority    string    `json:"priority"`
 		AssignedTo  uint      `json:"assigned_to"`
 		DueDate     time.Time `json:"due_date"`
+		TagIDs      []uint    `json:"tag_ids"`
 	}
 
 	if err := c.ShouldBindJSON(&input); err != nil {
@@ -160,6 +177,20 @@ func UpdateTask(c *gin.Context) {
 
 	if err := db.Save(&task).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update task"})
+		return
+	}
+
+	if input.TagIDs != nil {
+		db.Model(&task).Association("Tags").Clear()
+		if len(input.TagIDs) > 0 {
+			var tags []Tag
+			db.Find(&tags, input.TagIDs)
+			db.Model(&task).Association("Tags").Append(tags)
+		}
+	}
+
+	if err := db.Preload("Tags").First(&task, task.ID).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to load task"})
 		return
 	}
 
@@ -205,6 +236,11 @@ func MarkTaskComplete(c *gin.Context) {
 
 	if userRole != "admin" && task.AssignedTo != userID && task.CreatedBy != userID {
 		c.JSON(http.StatusForbidden, gin.H{"error": "Not authorized to complete this task"})
+		return
+	}
+
+	if time.Now().After(task.DueDate) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "Cannot mark task as complete after due date"})
 		return
 	}
 

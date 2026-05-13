@@ -11,7 +11,11 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
-var jwtSecret = []byte(os.Getenv("JWT_SECRET"))
+var jwtSecret []byte
+
+func InitJWTSecret() {
+	jwtSecret = []byte(os.Getenv("JWT_SECRET"))
+}
 
 type Claims struct {
 	UserID uint   `json:"user_id"`
