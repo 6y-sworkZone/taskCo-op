@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 )
 
 func GetStats(c *gin.Context) {
@@ -17,15 +18,18 @@ func GetStats(c *gin.Context) {
 	var totalVotes int64
 	var userVoted int64
 
-	taskQuery := db.Model(&Task{})
-	if userRole != "admin" {
-		taskQuery = taskQuery.Where("created_by = ? OR assigned_to = ?", userID, userID)
+	baseTaskQuery := func() *gorm.DB {
+		q := db.Model(&Task{})
+		if userRole != "admin" {
+			q = q.Where("created_by = ? OR assigned_to = ?", userID, userID)
+		}
+		return q
 	}
 
-	taskQuery.Count(&totalTasks)
-	taskQuery.Where("status = ?", "completed").Count(&completedTasks)
-	taskQuery.Where("status = ?", "in_progress").Count(&inProgressTasks)
-	taskQuery.Where("status = ?", "pending").Count(&pendingTasks)
+	baseTaskQuery().Count(&totalTasks)
+	baseTaskQuery().Where("status = ?", "completed").Count(&completedTasks)
+	baseTaskQuery().Where("status = ?", "in_progress").Count(&inProgressTasks)
+	baseTaskQuery().Where("status = ?", "pending").Count(&pendingTasks)
 
 	voteQuery := db.Model(&Vote{})
 	if userRole != "admin" {
